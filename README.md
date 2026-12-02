@@ -68,10 +68,13 @@ tool timeout. Two cases, handled differently:
   with its default instead of shown, as in headless IDA. No user dialog can be
   auto-answered: nothing else runs on the main thread meanwhile. Message boxes that
   still appear are auto-dismissed and logged.
-- **Opened by you or by IDA** (Jump, Options, ...): IDA defers every request while it is
-  open. Calls now fail after a few seconds with *"IDA is blocked by a modal dialog
-  'Jump!' ... NOT executed"* instead of hanging, and the abandoned request never runs
-  late. Your dialog is never touched automatically.
+- **Opened by you or by IDA** (an xrefs window, Jump, a warning, Options, ...): read-only
+  tools keep working. They are dispatched with IDA's `MFF_READ`, which IDA runs even while
+  a modal dialog is open (decompile, xrefs, listing, search, signatures, every `ida://`
+  resource). Tools that change the database use `MFF_WRITE`, which IDA holds until the
+  dialog closes; those fail after a few seconds with *"'rename' modifies the database ...
+  Read-only tools keep working"* instead of hanging, and never run late. Your dialog is
+  never touched automatically. `IDA_MCP_READ_UNDER_MODAL=0` makes reads wait too.
 
 New tool **`ui_dialogs`** (`list` / `dismiss` / `accept` / `unstick`) works even while IDA
 is blocked. Knobs: `IDA_MCP_SUPPRESS_DIALOGS=0` (keep interactive prompts during tools),

@@ -2,6 +2,7 @@ import importlib.util
 import sys
 import tempfile
 import types
+from typing import Any
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,7 +13,7 @@ API_PYTHON = REPO_ROOT / "src" / "ida_multi_mcp" / "ida_mcp" / "api_python.py"
 
 
 def _module(name: str, **attrs):
-    mod = types.ModuleType(name)
+    mod: Any = types.ModuleType(name)
     for key, value in attrs.items():
         setattr(mod, key, value)
     return mod
@@ -97,6 +98,7 @@ def _loaded_api_python():
         sys.modules["ida_multi_mcp.ida_mcp.sync"] = _module(
             "ida_multi_mcp.ida_mcp.sync",
             idasync=lambda f: f,
+            idaread=lambda f: f,
         )
         sys.modules["ida_multi_mcp.ida_mcp.utils"] = _module(
             "ida_multi_mcp.ida_mcp.utils",

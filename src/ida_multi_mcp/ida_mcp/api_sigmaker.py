@@ -14,7 +14,7 @@ import idaapi
 
 from . import _sigmaker as _sm
 from .rpc import tool
-from .sync import IDAError, idasync, tool_timeout
+from .sync import IDAError, idaread, tool_timeout
 from .utils import normalize_list_input, parse_address
 
 # ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ class XrefSigResult(TypedDict):
 
 
 @tool
-@idasync
+@idaread
 @tool_timeout(120.0)
 def make_signature(
     addrs: Annotated[
@@ -174,7 +174,7 @@ def make_signature(
 
 
 @tool
-@idasync
+@idaread
 @tool_timeout(120.0)
 def make_signature_for_function(
     addrs: Annotated[
@@ -245,7 +245,7 @@ def make_signature_for_function(
 
 
 @tool
-@idasync
+@idaread
 @tool_timeout(120.0)
 def make_signature_for_range(
     start: Annotated[str, "Start address or name (e.g. '0x401000')"],
@@ -291,7 +291,7 @@ def make_signature_for_range(
 
 
 @tool
-@idasync
+@idaread
 @tool_timeout(120.0)
 def find_xref_signatures(
     addrs: Annotated[

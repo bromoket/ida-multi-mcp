@@ -9,6 +9,7 @@ unset base URL has to say so instead of guessing a port.
 import importlib
 import sys
 import types
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -26,11 +27,12 @@ for _name in ("ida_bytes", "ida_funcs", "ida_hexrays", "ida_kernwin", "ida_nalt"
 _PKG = "ida_multi_mcp.ida_mcp"
 
 if f"{_PKG}.sync" not in sys.modules:
-    _sync = types.ModuleType(f"{_PKG}.sync")
+    _sync: Any = types.ModuleType(f"{_PKG}.sync")
     _sync.IDAError = type("IDAError", (Exception,), {})
     _sync.IDASyncError = type("IDASyncError", (Exception,), {})
     _sync.CancelledError = type("CancelledError", (Exception,), {})
     _sync.idasync = lambda f: f
+    _sync.idaread = lambda f: f
     _sync.ida_major = 9
     sys.modules[f"{_PKG}.sync"] = _sync
 

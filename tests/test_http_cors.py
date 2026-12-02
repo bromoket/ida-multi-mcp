@@ -7,6 +7,7 @@ policy-to-origins mapping.
 
 import sys
 import types
+from typing import Any
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -26,14 +27,15 @@ def _localhost_marker(origin):
 def http_module(monkeypatch):
     """Import ida_mcp.http with the IDA-dependent layer stubbed out."""
     # Stub the ida_mcp package so its IDA-heavy __init__ does not run.
-    pkg = types.ModuleType("ida_multi_mcp.ida_mcp")
+    pkg: Any = types.ModuleType("ida_multi_mcp.ida_mcp")
     pkg.__path__ = [str(SRC_ROOT / "ida_multi_mcp" / "ida_mcp")]
     monkeypatch.setitem(sys.modules, "ida_multi_mcp.ida_mcp", pkg)
 
     monkeypatch.setitem(sys.modules, "ida_netnode", MagicMock())
 
-    sync = types.ModuleType("ida_multi_mcp.ida_mcp.sync")
+    sync: Any = types.ModuleType("ida_multi_mcp.ida_mcp.sync")
     sync.idasync = lambda f: f  # no-op decorator
+    sync.idaread = lambda f: f  # no-op decorator
     monkeypatch.setitem(sys.modules, "ida_multi_mcp.ida_mcp.sync", sync)
 
     # Fake MCP_SERVER with the attributes http.py touches at import time.
@@ -42,7 +44,7 @@ def http_module(monkeypatch):
     fake_server.cors_localhost = _localhost_marker
     fake_server.cors_allowed_origins = None
 
-    rpc = types.ModuleType("ida_multi_mcp.ida_mcp.rpc")
+    rpc: Any = types.ModuleType("ida_multi_mcp.ida_mcp.rpc")
     rpc.McpRpcRegistry = object
     rpc.McpHttpRequestHandler = type("McpHttpRequestHandler", (), {})
     rpc.MCP_SERVER = fake_server

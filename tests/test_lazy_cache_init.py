@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import sys
 import types
+from typing import Any
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -36,7 +37,7 @@ def ida_mcp_modules(monkeypatch):
         if name == "ida_multi_mcp.ida_mcp" or name.startswith("ida_multi_mcp.ida_mcp."):
             sys.modules.pop(name, None)
 
-    pkg = types.ModuleType("ida_multi_mcp.ida_mcp")
+    pkg: Any = types.ModuleType("ida_multi_mcp.ida_mcp")
     pkg.__path__ = [str(IDA_MCP_ROOT)]
     monkeypatch.setitem(sys.modules, "ida_multi_mcp.ida_mcp", pkg)
     monkeypatch.setattr(ida_multi_mcp, "ida_mcp", pkg, raising=False)
@@ -60,21 +61,22 @@ def ida_mcp_modules(monkeypatch):
     for name in ida_module_names:
         monkeypatch.setitem(sys.modules, name, MagicMock())
 
-    rpc = types.ModuleType("ida_multi_mcp.ida_mcp.rpc")
+    rpc: Any = types.ModuleType("ida_multi_mcp.ida_mcp.rpc")
     rpc.tool = lambda func: func
     monkeypatch.setitem(sys.modules, "ida_multi_mcp.ida_mcp.rpc", rpc)
 
-    sync = types.ModuleType("ida_multi_mcp.ida_mcp.sync")
+    sync: Any = types.ModuleType("ida_multi_mcp.ida_mcp.sync")
 
     class IDAError(Exception):
         pass
 
     sync.IDAError = IDAError
     sync.idasync = lambda func: func
+    sync.idaread = lambda func: func
     sync.tool_timeout = lambda seconds: (lambda func: setattr(func, "__ida_mcp_timeout_sec__", seconds) or func)
     monkeypatch.setitem(sys.modules, "ida_multi_mcp.ida_mcp.sync", sync)
 
-    utils = types.ModuleType("ida_multi_mcp.ida_mcp.utils")
+    utils: Any = types.ModuleType("ida_multi_mcp.ida_mcp.utils")
     utils.Metadata = dict
     utils.Function = dict
     utils.ConvertedNumber = dict
