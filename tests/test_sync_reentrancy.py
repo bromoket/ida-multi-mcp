@@ -561,7 +561,7 @@ def test_read_serviced_inside_a_running_tool_is_requeued_not_failed(sync_mod, fl
 
 def test_write_behind_user_dialog_says_reads_still_work(sync_mod, gui_guard):
     guard, _queued = gui_guard
-    _set_modal(guard, title="xrefs to g_device_unlocked")
+    _set_modal(guard, title="xrefs to g_config_flag")
 
     @sync_mod.idasync
     def rename():
@@ -570,7 +570,7 @@ def test_write_behind_user_dialog_says_reads_still_work(sync_mod, gui_guard):
     with pytest.raises(sync_mod.IDASyncError) as exc:
         _call_without_hanging(rename, timeout=5)
     msg = str(exc.value)
-    assert "xrefs to g_device_unlocked" in msg
+    assert "xrefs to g_config_flag" in msg
     assert "modifies the database" in msg and "Read-only tools keep working" in msg
 
 
