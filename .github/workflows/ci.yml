@@ -1,11 +1,26 @@
 name: CI
 
+# CI: pushes to main, pull requests and manual runs are linted and tested.
+# CD: a push to main that passes CI is released automatically (see `release`).
+#
+# Pull requests from forks need the owner's approval before anything runs
+# (repo setting: approval required for all outside contributors), and they never
+# reach the self-hosted job or the release job.
+
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer PR push supersedes an older run; releases never overlap.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -16,7 +31,7 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: pip
 
       - name: Install ruff
@@ -32,11 +47,12 @@ jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.11', '3.12']
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v7
 
@@ -52,14 +68,36 @@ jobs:
       - name: Run pytest
         run: pytest
 
+  # GitHub's macOS pool is capacity-constrained (runs carry a notice saying so),
+  # and queued macOS jobs were repeatedly cancelled before starting. One
+  # job keeps macOS covered; it is reported but does not gate releases.
+  test-macos:
+    name: test (macos-latest, py3.13)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Install package with dev extras
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest
+
   # Self-hosted Linux runner on the owner's server (labels: xeon, imm). It runs
   # as an unprivileged user (no sudo/docker) under systemd CPU/memory limits.
   # Never on pull_request: a fork PR runs the workflow file from the PR itself,
   # so only pushes and manual runs of this repository may reach that machine.
-  # (Repo setting: workflow runs from all outside contributors need approval.)
   test-xeon:
     name: test (xeon self-hosted, py${{ matrix.python }})
-    if: github.event_name != 'pull_request' && github.repository == 'bromoket/ida-multi-mcp'
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.repository == 'bromoket/ida-multi-mcp'
     runs-on: [self-hosted, linux, x64, xeon, imm]
     timeout-minutes: 20
     strategy:
@@ -80,3 +118,108 @@ jobs:
 
       - name: Run pytest
         run: pytest
+
+  # Builds the wheel (py3-none-any: one file for Windows, Linux and macOS) and
+  # the sdist. Version scheme:
+  #   - pyproject's version has no release yet  -> build exactly that version
+  #     (the release job publishes it as vX.Y.Z)
+  #   - it was already released                 -> X.Y.Z.post0.devN (N = run
+  #     number), which sorts after X.Y.Z, published as the rolling `nightly`
+  build:
+    name: build wheel + sdist
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Decide version and channel
+        id: version
+        run: |
+          base=$(python - <<'PY'
+          import tomllib
+          with open("pyproject.toml", "rb") as f:
+              print(tomllib.load(f)["project"]["version"])
+          PY
+          )
+          tag="refs/tags/v${base}"
+          if git ls-remote --exit-code --tags origin "$tag" >/dev/null; then
+            version="${base}.post0.dev${GITHUB_RUN_NUMBER}"; channel=nightly
+          else
+            version="${base}"; channel=stable
+          fi
+          sed -i -E "s/^version = \"[^\"]+\"/version = \"${version}\"/" \
+            pyproject.toml
+          init=src/ida_multi_mcp/__init__.py
+          sed -i -E \
+            "s/^__version__ = \"[^\"]+\"/__version__ = \"${version}\"/" "$init"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          echo "Building ${version} (${channel})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and check
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # CD: only for pushes to main of this repository, and only after lint, the
+  # Linux/Windows matrix, the xeon job and the build all passed.
+  release:
+    name: release (${{ needs.build.outputs.version }})
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'bromoket/ida-multi-mcp'
+    needs: [lint, test, test-xeon, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      CHANNEL: ${{ needs.build.outputs.channel }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          wheel=$(basename dist/*.whl)
+          base="https://github.com/${repo}/releases/download"
+          after="then \`ida-multi-mcp --install\`"
+          if [ "$CHANNEL" = stable ]; then
+            url="${base}/v${VERSION}/${wheel}"
+            gh release create "v${VERSION}" dist/* -R "$repo" \
+              --target "$GITHUB_SHA" --title "v${VERSION}" \
+              --generate-notes \
+              --notes "Install: \`pip install ${url}\` ${after}"
+          else
+            url="${base}/nightly/${wheel}"
+            gh release delete nightly -R "$repo" --cleanup-tag --yes \
+              2>/dev/null || true
+            notes="Rolling build of \`main\` at ${GITHUB_SHA} (${VERSION}),"
+            notes+=" replaced on every push that passes CI."
+            notes+=$'\n\n'"Install: \`pip install ${url}\` ${after}"
+            gh release create nightly dist/* -R "$repo" \
+              --target "$GITHUB_SHA" --prerelease \
+              --title "nightly (${VERSION})" --notes "$notes"
+          fi
+          echo "Published ${CHANNEL} ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
