@@ -48,6 +48,13 @@ output — the server's own `[MCP] >> ...` request log — landed in the tool's 
 and disappeared from IDA's Output window. Output is now captured per thread.
 
 
+### Fixed — stable callee order
+
+`callees` lists (`analyze_function`, `analyze_component`, ...) were deduplicated through a
+`set`, so their order changed from one run to the next. They now keep call-site order. *(The popular "`parse_binpat_str` changed its
+return" theory was tested and disproven — it returns `''`/falsy on success.)*
+
+
 ### Added — signature generation (sigmaker)
 Four tools, forward-ported and adapted to the multi-instance layer:
 
