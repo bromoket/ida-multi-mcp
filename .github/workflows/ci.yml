@@ -12,9 +12,9 @@ jobs:
     name: lint (undefined names)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
@@ -38,10 +38,39 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install package with dev extras
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest
+
+  # Self-hosted Linux runner on the owner's server (labels: xeon, imm). It runs
+  # as an unprivileged user (no sudo/docker) under systemd CPU/memory limits.
+  # Never on pull_request: a fork PR runs the workflow file from the PR itself,
+  # so only pushes and manual runs of this repository may reach that machine.
+  # (Repo setting: workflow runs from all outside contributors need approval.)
+  test-xeon:
+    name: test (xeon self-hosted, py${{ matrix.python }})
+    if: github.event_name != 'pull_request' && github.repository == 'bromoket/ida-multi-mcp'
+    runs-on: [self-hosted, linux, x64, xeon, imm]
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python }}
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
