@@ -68,12 +68,13 @@ jobs:
       - name: Run pytest
         run: pytest
 
-  # GitHub's macOS pool is capacity-constrained (runs carry a notice saying so),
-  # and queued macOS jobs were repeatedly cancelled before starting. One
-  # job keeps macOS covered; it is reported but does not gate releases.
+  # GitHub's arm64 macOS pool (macos-latest) is capacity-constrained: jobs
+  # failed with "not acquired by Runner of type hosted even after multiple
+  # attempts". The Intel image has its own pool. One job keeps macOS covered;
+  # it is reported but does not gate releases.
   test-macos:
-    name: test (macos-latest, py3.13)
-    runs-on: macos-latest
+    name: test (macos-26-intel, py3.13)
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
