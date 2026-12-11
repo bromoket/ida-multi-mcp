@@ -3,9 +3,8 @@ name: CI
 # CI: pushes to main, pull requests and manual runs are linted and tested.
 # CD: a push to main that passes CI is released automatically (see `release`).
 #
-# Pull requests from forks need the owner's approval before anything runs
-# (repo setting: approval required for all outside contributors), and they never
-# reach the self-hosted job or the release job.
+# All jobs use GitHub-hosted runners. External fork workflow approval remains
+# a repository setting; releases still run only for pushes to the fork's main.
 
 on:
   pull_request:
@@ -90,36 +89,6 @@ jobs:
       - name: Run pytest
         run: pytest
 
-  # Self-hosted Linux runner on the owner's server (labels: xeon, imm). It runs
-  # as an unprivileged user (no sudo/docker) under systemd CPU/memory limits.
-  # Never on pull_request: a fork PR runs the workflow file from the PR itself,
-  # so only pushes and manual runs of this repository may reach that machine.
-  test-xeon:
-    name: test (xeon self-hosted, py${{ matrix.python }})
-    if: >-
-      github.event_name != 'pull_request' &&
-      github.repository == 'bromoket/ida-multi-mcp'
-    runs-on: [self-hosted, linux, x64, xeon, imm]
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.12', '3.13']
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-
-      - name: Install package with dev extras
-        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
-
-      - name: Run pytest
-        run: pytest
-
   # Builds the wheel (py3-none-any: one file for Windows, Linux and macOS) and
   # the sdist. Version scheme:
   #   - pyproject's version has no release yet  -> build exactly that version
@@ -175,14 +144,13 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # CD: only for pushes to main of this repository, and only after lint, the
-  # Linux/Windows matrix, the xeon job and the build all passed.
+  # CD: pushes to main only, after hosted lint, Linux/Windows tests and build.
   release:
     name: release (${{ needs.build.outputs.version }})
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'bromoket/ida-multi-mcp'
-    needs: [lint, test, test-xeon, build]
+    needs: [lint, test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
