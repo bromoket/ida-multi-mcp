@@ -41,6 +41,13 @@ Searches now route through a small `compat` shim (`ida_bytes.find_bytes` on 9.0+
 `bin_search` with tuple-unwrapping on 8.x). *(The popular "`parse_binpat_str` changed its
 return" theory was tested and disproven — it returns `''`/falsy on success.)*
 
+### Fixed — `py_eval` output isolation
+
+`py_eval` swapped the process-wide `sys.stdout`/`sys.stderr` while it ran, so other threads'
+output — the server's own `[MCP] >> ...` request log — landed in the tool's `stdout` field
+and disappeared from IDA's Output window. Output is now captured per thread.
+
+
 ### Added — signature generation (sigmaker)
 Four tools, forward-ported and adapted to the multi-instance layer:
 
