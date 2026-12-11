@@ -98,3 +98,31 @@ class TestAnySchema:
         # Neighbouring behaviour is unchanged.
         assert srv._type_to_json_schema(dict) == {"type": "object"}
         assert srv._type_to_json_schema(list[str]) == {"type": "array", "items": {"type": "string"}}
+
+
+@pytest.fixture(params=["vendor", "ida_mcp"])
+def cors_handler(request):
+    server_type = VendorMcpServer if request.param == "vendor" else _import_ida_mcp_zeromcp()
+    handler_type = sys.modules[server_type.__module__].McpHttpRequestHandler
+    # Exercise the real response-header serializer in memory; no HTTP listener.
+    handler = object.__new__(handler_type)
+    handler.request_version = "HTTP/1.1"
+    handler._headers_buffer = []
+    handler.mcp_server = types.SimpleNamespace(cors_allowed_origins="*")
+    return handler
+
+
+@pytest.mark.parametrize("character", ["\r", "\n", "\x07", "\x7f"])
+def test_cors_does_not_serialize_control_characters(cors_handler, character):
+    cors_handler.headers = {"Origin": character}
+    cors_handler.send_cors_headers(preflight=True)
+    assert not cors_handler._headers_buffer
+
+
+@pytest.mark.parametrize("origin", ["https://example.invalid", "null"])
+def test_cors_preserves_valid_origins_in_unrestricted_mode(cors_handler, origin):
+    cors_handler.headers = {"Origin": origin}
+    cors_handler.send_cors_headers()
+    assert cors_handler._headers_buffer == [
+        f"Access-Control-Allow-Origin: {origin}\r\n".encode("ascii"),
+    ]

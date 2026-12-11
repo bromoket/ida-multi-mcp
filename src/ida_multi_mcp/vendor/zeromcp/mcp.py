@@ -92,7 +92,8 @@ class McpHttpRequestHandler(BaseHTTPRequestHandler):
 
     def send_cors_headers(self, *, preflight = False):
         origin = self.headers.get("Origin", "")
-        if not origin:
+        # Only serialize printable ASCII from this request header.
+        if re.fullmatch(r"[\x20-\x7e]+", origin) is None:
             return
         def is_allowed():
             allowed = self.mcp_server.cors_allowed_origins
