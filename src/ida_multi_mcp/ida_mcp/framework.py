@@ -19,7 +19,8 @@ import fnmatch
 import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Optional
+from typing import Any, Callable, Literal, NoReturn, Optional
+from . import compat
 
 
 # ============================================================================
@@ -45,7 +46,7 @@ class SkipTest(Exception):
     """Raised by tests to indicate a runtime skip condition."""
 
 
-def skip_test(reason: str = "") -> None:
+def skip_test(reason: str = "") -> NoReturn:
     """Skip the current test at runtime."""
     raise SkipTest(reason or "skipped")
 
@@ -252,9 +253,8 @@ def get_any_function() -> Optional[str]:
 
     Must be called from within IDA context.
     """
-    import idautils
 
-    for ea in idautils.Functions():
+    for ea in compat.functions():
         return hex(ea)
     return None
 
@@ -278,11 +278,10 @@ def get_first_segment() -> Optional[tuple[str, str]]:
 
     Must be called from within IDA context.
     """
-    import idaapi
     import idautils
 
     for seg_ea in idautils.Segments():
-        seg = idaapi.getseg(seg_ea)
+        seg = compat.segment_at(seg_ea)
         if seg:
             return (hex(seg.start_ea), hex(seg.end_ea))
     return None
@@ -320,12 +319,11 @@ def get_n_functions(n: Optional[int] = None) -> list[str]:
     Args:
         n: Number of functions to return. Defaults to global sample_size.
     """
-    import idautils
 
     if n is None:
         n = _sample_size
 
-    all_funcs = [hex(ea) for ea in idautils.Functions()]
+    all_funcs = [hex(ea) for ea in compat.functions()]
     return _deterministic_sample(all_funcs, n)
 
 
@@ -358,7 +356,7 @@ def get_data_address() -> Optional[str]:
     import idautils
 
     for seg_ea in idautils.Segments():
-        seg = idaapi.getseg(seg_ea)
+        seg = compat.segment_at(seg_ea)
         if seg and not (seg.perm & idaapi.SEGPERM_EXEC):
             # Return first address in non-executable segment
             return hex(seg.start_ea)
@@ -382,8 +380,8 @@ def get_functions_with_calls() -> list[str]:
     import idautils
 
     result = []
-    for func_ea in idautils.Functions():
-        func = idaapi.get_func(func_ea)
+    for func_ea in compat.functions():
+        func = compat.func_at(func_ea)
         if not func:
             continue
 
@@ -407,16 +405,15 @@ def get_functions_with_callers() -> list[str]:
 
     Useful for testing callers() on functions that are actually called.
     """
-    import idaapi
     import idautils
 
     result = []
-    for func_ea in idautils.Functions():
+    for func_ea in compat.functions():
         # Check if this function has any code references to it
         has_caller = False
         for xref in idautils.XrefsTo(func_ea, 0):
             if xref.iscode:
-                caller_func = idaapi.get_func(xref.frm)
+                caller_func = compat.func_at(xref.frm)
                 if caller_func and caller_func.start_ea != func_ea:
                     has_caller = True
                     break

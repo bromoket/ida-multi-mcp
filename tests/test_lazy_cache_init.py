@@ -116,6 +116,11 @@ def ida_mcp_modules(monkeypatch):
 
     api_core = importlib.import_module("ida_multi_mcp.ida_mcp.api_core")
     api_modify = importlib.import_module("ida_multi_mcp.ida_mcp.api_modify")
+    # Function enumeration/lookup go through compat (IDA 9.5 API shims); the
+    # tests drive those directly instead of the ida_* calls underneath.
+    compat = sys.modules["ida_multi_mcp.ida_mcp.compat"]
+    monkeypatch.setattr(compat, "functions", MagicMock(name="compat.functions"))
+    monkeypatch.setattr(compat, "func_at", MagicMock(name="compat.func_at"))
     return api_core, api_modify
 
 
@@ -123,12 +128,12 @@ class TestApiCoreLazyCaches:
     def test_list_funcs_builds_cache_once(self, ida_mcp_modules):
         api_core, _ = ida_mcp_modules
         api_core._funcs_cache = None
-        api_core.idautils.Functions.return_value = [0x1000, 0x2000]
+        api_core.compat.functions.return_value = [0x1000, 0x2000]
 
         first = api_core.list_funcs({"offset": 0, "count": 50, "filter": ""})
         second = api_core.list_funcs({"offset": 0, "count": 50, "filter": ""})
 
-        assert api_core.idautils.Functions.call_count == 1
+        assert api_core.compat.functions.call_count == 1
         assert first == second
         assert [item["name"] for item in first[0]["data"]] == ["sub_1000", "sub_2000"]
 
@@ -140,7 +145,7 @@ class TestApiCoreLazyCaches:
             (0x2000, "g_data"),
             (0x3000, None),
         ]
-        api_core.idaapi.get_func.side_effect = lambda ea: object() if ea == 0x1000 else None
+        api_core.compat.func_at.side_effect = lambda ea: object() if ea == 0x1000 else None
 
         first = api_core.list_globals({"offset": 0, "count": 50, "filter": ""})
         second = api_core.list_globals({"offset": 0, "count": 50, "filter": ""})
@@ -159,9 +164,9 @@ class TestApiCoreLazyCaches:
             _FakeString(0x10, "a"),
             _FakeString(0x20, "b"),
         ]
-        api_core.idautils.Functions.return_value = [0x1000]
+        api_core.compat.functions.return_value = [0x1000]
         api_core.idautils.Names.return_value = [(0x2000, "g_value")]
-        api_core.idaapi.get_func.return_value = None
+        api_core.compat.func_at.return_value = None
 
         result = api_core.refresh_caches()
 
@@ -179,14 +184,14 @@ class TestApiCoreLazyCaches:
         api_core, _ = ida_mcp_modules
         api_core._funcs_cache = None
         api_core._funcs_query_cache = None
-        api_core.idautils.Functions.return_value = [0x1000, 0x2000]
+        api_core.compat.functions.return_value = [0x1000, 0x2000]
         api_core.ida_nalt.get_tinfo.return_value = False
 
         first = api_core.func_query({"offset": 0, "count": 50})
         second = api_core.func_query({"offset": 0, "count": 50})
 
-        # Functions() iterated once (via the funcs cache); second call reuses it.
-        assert api_core.idautils.Functions.call_count == 1
+        # functions() iterated once (via the funcs cache); second call reuses it.
+        assert api_core.compat.functions.call_count == 1
         assert first == second
         assert first[0]["data"][0]["addr"] == "0x1000"
         # size_int is stripped from output; has_type is resolved per-row.
@@ -198,7 +203,7 @@ class TestApiCoreLazyCaches:
         api_core, _ = ida_mcp_modules
         api_core._funcs_cache = None
         api_core._funcs_query_cache = None
-        api_core.idautils.Functions.return_value = list(range(0x1000, 0x1000 + 100))
+        api_core.compat.functions.return_value = list(range(0x1000, 0x1000 + 100))
         api_core.ida_nalt.get_tinfo.reset_mock()
         api_core.ida_nalt.get_tinfo.return_value = False
 
@@ -218,11 +223,11 @@ class TestApiCoreLazyCaches:
         api_core, _ = ida_mcp_modules
         api_core._funcs_cache = None
         api_core._funcs_query_cache = None
-        api_core.idautils.Functions.return_value = [0x2000, 0x1000]
+        api_core.compat.functions.return_value = [0x2000, 0x1000]
         api_core.ida_nalt.get_tinfo.return_value = False
 
         api_core.func_query({"sort_by": "addr"})
-        # Cache must remain in original Functions() order, not sorted order.
+        # Cache must remain in original functions() order, not sorted order.
         assert [r["addr"] for r in api_core._funcs_query_cache] == ["0x2000", "0x1000"]
 
 
@@ -238,7 +243,7 @@ class TestApiModifyCacheInvalidation:
         api_modify.idaapi.get_flags.return_value = 0
         api_modify.idaapi.has_user_name.return_value = True
         api_modify.idaapi.set_name.return_value = True
-        api_modify.idaapi.get_func.return_value = SimpleNamespace(start_ea=0x1000)
+        api_modify.compat.func_at.return_value = SimpleNamespace(start_ea=0x1000)
         api_modify.idaapi.get_name_ea.return_value = 0x2000
 
         result = api_modify.rename(
@@ -260,7 +265,7 @@ class TestApiModifyCacheInvalidation:
         api_modify.idaapi.BADADDR = -1
         api_modify.idaapi.is_loaded.return_value = True
         api_modify.parse_address = lambda value: -1 if value == "" else int(value, 0)
-        api_modify.idaapi.get_func.side_effect = [
+        api_modify.compat.func_at.side_effect = [
             None,
             SimpleNamespace(start_ea=0x1000, end_ea=0x1010),
         ]

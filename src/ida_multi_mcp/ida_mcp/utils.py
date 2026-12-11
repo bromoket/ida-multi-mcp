@@ -699,37 +699,25 @@ def get_function(addr: int, *, raise_error: Literal[False]) -> Optional[Function
 
 
 def get_function(addr, *, raise_error=True):
-    fn = idaapi.get_func(addr)
+    fn = compat.func_at(addr)
     if fn is None:
         if raise_error:
             raise IDAError(f"No function found at address {hex(addr)}")
         return None
 
-    try:
-        name = fn.get_name()
-    except AttributeError:
-        name = ida_funcs.get_func_name(fn.start_ea)
+    name = fn.get_name()
 
     # Always report the canonical entry point: callers pass arbitrary
     # addresses inside the function (e.g. xref sources).
     return Function(addr=hex(fn.start_ea), name=name, size=hex(fn.end_ea - fn.start_ea))
 
 
-def get_prototype(fn: ida_funcs.func_t) -> Optional[str]:
+def get_prototype(fn: ida_funcs.func_t | compat.FuncInfo) -> Optional[str]:
+    # func_t.get_prototype() where it exists, else get_tinfo() at the entry
+    # point when that is a function type - the same thing (see compat).
     try:
-        prototype: ida_typeinf.tinfo_t = fn.get_prototype()
-        if prototype is not None:
-            return str(prototype)
-        else:
-            return None
-    except AttributeError:
-        try:
-            return idc.get_type(fn.start_ea)
-        except Exception:
-            tif = ida_typeinf.tinfo_t()
-            if ida_nalt.get_tinfo(tif, fn.start_ea):
-                return str(tif)
-            return None
+        prototype = compat.get_func_prototype(fn)
+        return str(prototype) if prototype is not None else None
     except Exception as e:
         print(f"Error getting function prototype: {e}")
         return None
@@ -739,7 +727,7 @@ DEMANGLED_TO_EA = {}
 
 
 def create_demangled_to_ea_map():
-    for ea in idautils.Functions():
+    for ea in compat.functions():
         demangled = idaapi.demangle_name(idc.get_name(ea, 0), idaapi.MNG_NODEFINIT)
         if demangled:
             DEMANGLED_TO_EA[demangled] = ea
@@ -946,9 +934,7 @@ def refresh_decompiler_widget():
 
 def refresh_decompiler_ctext(fn_addr: int):
     error = ida_hexrays.hexrays_failure_t()
-    cfunc: ida_hexrays.cfunc_t = ida_hexrays.decompile_func(
-        fn_addr, error, ida_hexrays.DECOMP_WARNINGS
-    )
+    cfunc = compat.decompile_function(fn_addr, error, ida_hexrays.DECOMP_WARNINGS)
     if cfunc:
         cfunc.refresh_func_ctext()
 
@@ -1012,7 +998,7 @@ def get_stack_frame_variables_internal(
     if ida_major < 9:
         return []
 
-    func = idaapi.get_func(fn_addr)
+    func = compat.func_at(fn_addr)
     if not func:
         if raise_error:
             raise IDAError(f"No function found at address {fn_addr}")
@@ -1121,20 +1107,20 @@ def decompile_function_safe(ea: int) -> Optional[str]:
 
 def get_assembly_lines(ea: int) -> str:
     """Get assembly lines for a function in compact string format"""
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if not func:
         return ""
 
     func_name: str = ida_funcs.get_func_name(func.start_ea) or "<unnamed>"
 
     # Get segment from first instruction
-    first_seg = idaapi.getseg(func.start_ea)
-    segment_name = idaapi.get_segm_name(first_seg) if first_seg else "UNKNOWN"
+    first_seg = compat.segment_at(func.start_ea)
+    segment_name = first_seg.name if first_seg else "UNKNOWN"
 
     # Build compact string format
     lines_str = f"{func_name} ({segment_name} @ {hex(func.start_ea)}):"
 
-    for item_ea in idautils.FuncItems(func.start_ea):
+    for item_ea in compat.func_items(func.start_ea):
         mnem = idc.print_insn_mnem(item_ea) or ""
         ops = []
         for n in range(8):
@@ -1163,12 +1149,12 @@ def get_all_xrefs(ea: int) -> dict:
 
 def get_all_comments(ea: int) -> dict:
     """Get all comments for an address"""
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if not func:
         return {}
 
     comments = {}
-    for item_ea in idautils.FuncItems(func.start_ea):
+    for item_ea in compat.func_items(func.start_ea):
         cmt = idaapi.get_cmt(item_ea, False)
         if cmt:
             comments[hex(item_ea)] = {"regular": cmt}
@@ -1184,7 +1170,7 @@ def get_callees(addr: str) -> list[dict]:
     """Get callees for a single function address"""
     try:
         func_start = parse_address(addr)
-        func = idaapi.get_func(func_start)
+        func = compat.func_at(func_start)
         if not func:
             return []
         func_end = idc.find_func_end(func_start)
@@ -1199,7 +1185,7 @@ def get_callees(addr: str) -> list[dict]:
                 if target_type in [idaapi.o_mem, idaapi.o_near, idaapi.o_far]:
                     func_type = (
                         "internal"
-                        if idaapi.get_func(target) is not None
+                        if compat.func_at(target) is not None
                         else "external"
                     )
                     func_name = idc.get_name(target)
@@ -1272,12 +1258,12 @@ def get_xrefs_from_internal(ea: int) -> list[Xref]:
 
 def extract_function_strings(ea: int) -> list[String]:
     """Extract string references from a function"""
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if not func:
         return []
 
     strings = []
-    for item_ea in idautils.FuncItems(func.start_ea):
+    for item_ea in compat.func_items(func.start_ea):
         for xref in idautils.XrefsFrom(item_ea, 0):
             if not xref.iscode:
                 # Check if target is a string
@@ -1301,12 +1287,12 @@ def extract_function_strings(ea: int) -> list[String]:
 
 def extract_function_constants(ea: int) -> list[dict]:
     """Extract immediate constants from a function"""
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if not func:
         return []
 
     constants = []
-    for item_ea in idautils.FuncItems(func.start_ea):
+    for item_ea in compat.func_items(func.start_ea):
         insn = idaapi.insn_t()
         if idaapi.decode_insn(insn, item_ea) > 0:
             for op in insn.ops:

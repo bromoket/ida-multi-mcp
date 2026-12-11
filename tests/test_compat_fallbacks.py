@@ -20,7 +20,8 @@ def _mod(name: str) -> Any:
     return sys.modules[name]
 
 _IDA_MODULES = ["idaapi", "ida_bytes", "ida_funcs", "ida_nalt", "ida_typeinf",
-                "ida_ida", "ida_hexrays", "ida_entry", "idc", "idautils"]
+                "ida_ida", "ida_hexrays", "ida_entry", "idc", "idautils",
+                "ida_frame", "ida_segment"]
 
 
 def _load_compat(saved, *, kernel_version="9.3", present=(), absent=()):
@@ -60,6 +61,7 @@ def _load_compat(saved, *, kernel_version="9.3", present=(), absent=()):
     spec = importlib.util.spec_from_file_location(f"{_PKG}.compat", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # @dataclass resolves its module through sys.modules
     spec.loader.exec_module(mod)
     return mod
 
@@ -275,3 +277,277 @@ def test_find_bytes_masked_8x_defaults_to_a_full_mask(load):
     assert compat.find_bytes_masked(0x1000, 0x5000, b"\x55\x48", None) == 0x5555
     args = ida_bytes.bin_search.call_args[0]
     assert args[3] == b"\xff\xff" and args[4] == 2
+
+
+# ---------------------------------------------------------------------------
+# Address-based API (IDA 9.5): each wrapper prefers the 9.5 call, falls back
+# to the pointer-based one, and gives the same answer either way.
+# ---------------------------------------------------------------------------
+
+BAD = 0xFFFFFFFFFFFFFFFF
+
+_EA_APIS = [
+    "ida_funcs.get_func_start", "ida_funcs.get_func_entry_info", "ida_funcs.get_next_func_ea",
+    "ida_funcs.function_item_iterator_t", "ida_funcs.get_func_cmt_ea", "ida_funcs.set_func_cmt_ea",
+    "ida_segment.get_segment_info", "ida_segment.get_segment_name",
+    "ida_segment.get_first_segment_ea", "ida_segment.get_next_segment_ea",
+    "ida_hexrays.decompile_function", "ida_frame.get_func_frame_ea", "ida_frame.define_stkvar_ea",
+    "ida_frame.is_funcarg_off_ea", "ida_frame.soff_to_fpoff_ea",
+    "ida_frame.set_frame_member_type_ea", "ida_frame.delete_frame_members_ea",
+]
+
+
+def _legacy(load, **kw):
+    """compat as on IDA <= 9.4: none of the 9.5 names exist."""
+    return load(absent=_EA_APIS, **kw)
+
+
+def _modern(load):
+    compat = load()
+    _mod("idaapi").BADADDR = BAD
+    compat._BADADDR = BAD
+    return compat
+
+
+def _func_t(start, end, flags=0, frame=0x77):
+    return MagicMock(start_ea=start, end_ea=end, flags=flags, frame=frame)
+
+
+def test_func_at_uses_entry_info_on_95(load):
+    compat = _modern(load)
+    funcs = _mod("ida_funcs")
+
+    def fill(info, _ea, _flags):
+        info.start_ea, info.end_ea = 0x1000, 0x1040
+        info.get_flags.return_value, info.get_frame_id.return_value = 0x10, 0x55
+        return True
+
+    funcs.get_func_entry_info.side_effect = fill
+    info = compat.func_at(0x1010)
+    assert (info.start_ea, info.end_ea, info.flags, info.frame, info.size()) == (0x1000, 0x1040, 0x10, 0x55, 0x40)
+    funcs.get_func.assert_not_called()
+    funcs.get_func_entry_info.side_effect = lambda info, ea, flags: False
+    assert compat.func_at(0x9999) is None
+
+
+def test_func_at_falls_back_to_get_func(load):
+    compat = _legacy(load)
+    funcs = _mod("ida_funcs")
+    funcs.get_func.return_value = _func_t(0x1000, 0x1040, 0x10, 0x55)
+    info = compat.func_at(0x1010)
+    assert (info.start_ea, info.end_ea, info.flags, info.frame) == (0x1000, 0x1040, 0x10, 0x55)
+    funcs.get_func.return_value = None
+    assert compat.func_at(0x9999) is None
+
+
+def test_func_info_name_comes_from_get_func_name(load):
+    compat = _legacy(load)
+    _mod("ida_funcs").get_func_name.return_value = "parse_packet"
+    assert compat.FuncInfo(0x1000, 0x1010, 0, 0).get_name() == "parse_packet"
+
+
+def test_func_start_both_paths(load):
+    compat = _modern(load)
+    _mod("ida_funcs").get_func_start.side_effect = lambda ea: 0x1000 if ea < 0x2000 else BAD
+    assert compat.func_start(0x1010) == 0x1000 and compat.func_start(0x3000) is None
+    compat = _legacy(load)
+    _mod("ida_funcs").get_func.side_effect = lambda ea: _func_t(0x1000, 0x2000) if ea < 0x2000 else None
+    assert compat.func_start(0x1010) == 0x1000 and compat.func_start(0x3000) is None
+
+
+def test_force_legacy_env_ignores_95_names(load, monkeypatch):
+    monkeypatch.setenv("IDA_MCP_COMPAT_LEGACY", "1")
+    compat = load()
+    funcs = _mod("ida_funcs")
+    funcs.get_func.return_value = _func_t(0x1000, 0x1040)
+    assert compat.func_at(0x1010).start_ea == 0x1000
+    funcs.get_func_entry_info.assert_not_called()
+
+
+def test_undeprecated_calls_the_wrapped_function(load):
+    """IDA 9.5 wraps deprecated names with functools.wraps; we call through."""
+    compat = _legacy(load)
+    import functools
+
+    def original(ea):
+        return ("original", ea)
+
+    @functools.wraps(original)
+    def warns(_ea):
+        raise AssertionError("deprecated wrapper must not be called")
+
+    _mod("ida_funcs").get_func = warns
+    assert compat.func_t_at(5) == ("original", 5)
+
+
+def test_functions_walks_next_func_ea_and_keeps_a_function_containing_start(load):
+    compat = _modern(load)
+    funcs = _mod("ida_funcs")
+    starts = [0x1000, 0x1100, 0x1200]
+
+    def chunk_info(out, ea):
+        out.start_ea, out.is_tail.return_value = 0x1100, False  # 0x1150 is inside entry chunk of 0x1100
+        return ea == 0x1150
+
+    funcs.get_fchunk_info.side_effect = chunk_info
+    funcs.get_next_func_ea.side_effect = lambda ea: next((s for s in starts if s > ea), BAD)
+    assert list(compat.functions(0x1150, 0x2000)) == [0x1100, 0x1200]
+    assert list(compat.functions(0x1180, 0x1200)) == []  # chunk_info false -> next start 0x1200, not < end
+    _mod("ida_ida").inf_get_min_ea.return_value, _mod("ida_ida").inf_get_max_ea.return_value = 0, 0x10000
+    funcs.get_fchunk_info.side_effect = lambda out, ea: False
+    assert list(compat.functions()) == starts
+
+
+def test_functions_tail_chunk_at_start_is_skipped(load):
+    compat = _modern(load)
+    funcs = _mod("ida_funcs")
+
+    def chunk_info(out, _ea):
+        out.start_ea, out.is_tail.return_value = 0x1500, True
+        return True
+
+    funcs.get_fchunk_info.side_effect = chunk_info
+    funcs.get_next_func_ea.side_effect = lambda ea: 0x1600 if ea < 0x1600 else BAD
+    assert list(compat.functions(0x1510, 0x2000)) == [0x1600]
+
+
+def test_functions_falls_back_to_idautils(load):
+    compat = _legacy(load)
+    _mod("idautils").Functions.return_value = iter([1, 2])
+    assert list(compat.functions()) == [1, 2]
+    _mod("idautils").Functions.assert_called_once_with()
+
+
+def test_func_items_both_paths(load):
+    compat = _modern(load)
+    it = _mod("ida_funcs").function_item_iterator_t.return_value
+    seq = iter([0x1004, 0x1008])
+    current = [0x1000]
+    it.set.return_value = True
+    it.current.side_effect = lambda: current[0]
+
+    def advance():
+        try:
+            current[0] = next(seq)
+            return True
+        except StopIteration:
+            return False
+
+    it.next_code.side_effect = advance
+    assert list(compat.func_items(0x1000)) == [0x1000, 0x1004, 0x1008]
+    it.set.return_value = False
+    assert list(compat.func_items(0x9999)) == []
+    compat = _legacy(load)
+    _mod("idautils").FuncItems.return_value = iter([7])
+    assert list(compat.func_items(0x1000)) == [7]
+
+
+def test_func_comments_both_paths(load):
+    compat = _modern(load)
+    funcs = _mod("ida_funcs")
+    funcs.get_func_cmt_ea.return_value = None
+    assert compat.get_func_cmt(0x1000, False) == ""
+    funcs.set_func_cmt_ea.return_value = 1
+    assert compat.set_func_cmt(0x1000, "hi", True) is True
+    funcs.set_func_cmt_ea.assert_called_once_with(0x1000, "hi", True)
+    compat = _legacy(load)
+    funcs = _mod("ida_funcs")
+    funcs.get_func.return_value = None
+    assert compat.set_func_cmt(0x1000, "hi", True) is False and compat.get_func_cmt(0x1000, True) == ""
+    fn = _func_t(0x1000, 0x1010)
+    funcs.get_func.return_value = fn
+    funcs.get_func_cmt.return_value = "old"
+    assert compat.get_func_cmt(0x1004, True) == "old"
+    compat.set_func_cmt(0x1004, "new", False)
+    funcs.set_func_cmt.assert_called_once_with(fn, "new", False)
+
+
+def test_segment_at_both_paths(load):
+    compat = _modern(load)
+    seg_mod = _mod("ida_segment")
+
+    def fill(info, _ea, _flags):
+        info.start_ea, info.end_ea = 0x1000, 0x2000
+        info.get_perm.return_value, info.get_name.return_value, info.get_sclass.return_value = 5, ".text", "CODE"
+        return True
+
+    seg_mod.get_segment_info.side_effect = fill
+    seg = compat.segment_at(0x1500)
+    assert (seg.start_ea, seg.end_ea, seg.perm, seg.name, seg.sclass, seg.size()) == (0x1000, 0x2000, 5, ".text", "CODE", 0x1000)
+    seg_mod.getseg.assert_not_called()
+    compat = _legacy(load)
+    seg_mod = _mod("ida_segment")
+    seg_mod.getseg.return_value = MagicMock(start_ea=0x1000, end_ea=0x2000, perm=5)
+    seg_mod.get_segm_name.return_value, seg_mod.get_segm_class.return_value = ".text", "CODE"
+    import dataclasses
+    assert dataclasses.astuple(compat.segment_at(0x1500)) == dataclasses.astuple(seg)
+    seg_mod.getseg.return_value = None
+    assert compat.segment_at(0x9999) is None and compat.segment_name(0x9999) == ""
+
+
+def test_segments_legacy_iterates_first_next(load):
+    compat = _legacy(load)
+    seg_mod = _mod("ida_segment")
+    segs = {0x1000: MagicMock(start_ea=0x1000, end_ea=0x2000, perm=5), 0x3000: MagicMock(start_ea=0x3000, end_ea=0x3100, perm=6)}
+    seg_mod.get_first_seg.return_value = segs[0x1000]
+    seg_mod.get_next_seg.side_effect = lambda ea: segs.get(0x3000) if ea == 0x1000 else None
+    seg_mod.getseg.side_effect = lambda ea: segs.get(ea)
+    seg_mod.get_segm_name.side_effect = lambda s: f"s{s.start_ea:x}"
+    seg_mod.get_segm_class.return_value = "DATA"
+    assert [(s.start_ea, s.name) for s in compat.segments()] == [(0x1000, "s1000"), (0x3000, "s3000")]
+
+
+def test_segments_modern_walks_segment_eas(load):
+    compat = _modern(load)
+    seg_mod = _mod("ida_segment")
+    seg_mod.get_first_segment_ea.return_value = 0x1000
+    seg_mod.get_next_segment_ea.side_effect = lambda ea: 0x3000 if ea == 0x1000 else BAD
+
+    def fill(info, ea, _flags):
+        info.start_ea, info.end_ea = ea, ea + 0x10
+        info.get_perm.return_value, info.get_name.return_value, info.get_sclass.return_value = 4, f"s{ea:x}", ""
+        return True
+
+    seg_mod.get_segment_info.side_effect = fill
+    assert [s.name for s in compat.segments()] == ["s1000", "s3000"]
+
+
+def test_decompile_function_both_paths(load):
+    compat = _modern(load)
+    hx = _mod("ida_hexrays")
+    compat.decompile_function(0x1000, "hf", 4)
+    hx.decompile_function.assert_called_once_with(0x1000, "hf", 4)
+    compat = _legacy(load)
+    hx = _mod("ida_hexrays")
+    compat.decompile_function(0x1000, "hf", 4)
+    hx.decompile.assert_called_once_with(0x1000, "hf", 4)
+
+
+def test_frame_helpers_route_to_ea_variants_on_95(load):
+    compat = _modern(load)
+    frame = _mod("ida_frame")
+    compat.define_stkvar(0x1000, "v", -8, "tif")
+    frame.define_stkvar_ea.assert_called_once_with(0x1000, "v", -8, "tif")
+    compat.get_func_frame("out", 0x1000)
+    frame.get_func_frame_ea.assert_called_once_with("out", 0x1000)
+    compat.delete_frame_members(0x1000, -8, -4)
+    frame.delete_frame_members_ea.assert_called_once_with(0x1000, -8, -4)
+    frame.get_func_frame.assert_not_called()
+
+
+def test_frame_helpers_legacy_pass_func_t_and_handle_no_function(load):
+    compat = _legacy(load)
+    funcs, frame = _mod("ida_funcs"), _mod("ida_frame")
+    fn = _func_t(0x1000, 0x1100)
+    funcs.get_func.return_value = fn
+    compat.define_stkvar(0x1010, "v", -8, "tif")
+    frame.define_stkvar.assert_called_once_with(fn, "v", -8, "tif")
+    compat.get_func_frame("out", 0x1010)
+    frame.get_func_frame.assert_called_once_with("out", fn)
+    frame.soff_to_fpoff.return_value = -96
+    assert compat.soff_to_fpoff(0x1010, 0) == -96
+    funcs.get_func.return_value = None
+    assert compat.define_stkvar(0x9999, "v", -8, "tif") is False
+    assert compat.get_func_frame("out", 0x9999) is False
+    assert compat.is_funcarg_off(0x9999, 8) is False
+    assert compat.soff_to_fpoff(0x9999, 12) == 12  # 9.5 contract: soff when no function

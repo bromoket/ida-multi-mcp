@@ -154,7 +154,7 @@ def _op_class(op_type: int) -> str:
 def _instruction_tokens(ea: int) -> list[str]:
     """Normalized instruction tokens ``mnem.opclasses`` for MinHash (§5.1)."""
     tokens: list[str] = []
-    for iea in idautils.FuncItems(ea):
+    for iea in compat.func_items(ea):
         insn = _decode_insn_at(iea)
         if insn is None:
             continue
@@ -171,9 +171,9 @@ def _instruction_tokens(ea: int) -> list[str]:
     return tokens
 
 
-def _cfg_features(ea: int, func: "idaapi.func_t") -> CfgFeatures:
+def _cfg_features(ea: int, func: compat.FuncInfo) -> CfgFeatures:
     """Structural CFG feature vector (mirrors func_profile + §4.1 extras)."""
-    fc = idaapi.FlowChart(func)
+    fc = idaapi.FlowChart(compat.func_t_at(func.start_ea))
     bb_count = 0
     edge_count = 0
     loops = 0
@@ -198,7 +198,7 @@ def _cfg_features(ea: int, func: "idaapi.func_t") -> CfgFeatures:
 
     # Call-type xrefs from each instruction => callee edge count.
     callee_count = 0
-    for item_ea in idautils.FuncItems(ea):
+    for item_ea in compat.func_items(ea):
         for xref in idautils.XrefsFrom(item_ea, 0):
             if xref.type in (idaapi.fl_CF, idaapi.fl_CN):
                 callee_count += 1
@@ -290,7 +290,7 @@ def _pseudo_tokens(ea: int, own_name: str) -> list[str]:
     return out
 
 
-def _build_feature(ea: int, func: "idaapi.func_t") -> FunctionFeature:
+def _build_feature(ea: int, func: compat.FuncInfo) -> FunctionFeature:
     """Assemble the full FunctionFeature for a resolved function."""
     name = idaapi.get_func_name(ea) or ""
     named = _is_named(name)
@@ -325,7 +325,7 @@ def _feature_for_target(target) -> FunctionFeature:
     except Exception as exc:
         return {"addr": str(target), "error": str(exc)}
 
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if func is None:
         addr = hex(ea) if isinstance(target, int) else str(target)
         return {"addr": addr, "error": "No function found"}
@@ -401,7 +401,7 @@ def func_features(
         count = _MAX_COUNT
 
     if isinstance(addrs, str) and addrs.strip() == "*":
-        targets: list = list(idautils.Functions())
+        targets: list = list(compat.functions())
     else:
         targets = normalize_list_input(addrs)
 
@@ -441,7 +441,7 @@ def binary_fingerprint() -> BinaryFingerprintResult:
     except Exception:
         md5 = None
 
-    function_count = sum(1 for _ in idautils.Functions())
+    function_count = sum(1 for _ in compat.functions())
 
     return {
         "sha256": sha256,
@@ -461,7 +461,7 @@ def binary_fingerprint() -> BinaryFingerprintResult:
 def _func_jtrans_tokens(ea: int) -> list[str]:
     """jTrans token stream for one function using IDA-native disassembly."""
     out: list[str] = []
-    items = list(idautils.FuncItems(ea))
+    items = list(compat.func_items(ea))
     a2i = {a: i for i, a in enumerate(items)}
     for a in items:
         mnem = idc.print_insn_mnem(a)
@@ -504,7 +504,7 @@ def func_tokens(
     if count <= 0 or count > _MAX_COUNT:
         count = _MAX_COUNT
     if isinstance(addrs, str) and addrs.strip() == "*":
-        targets: list = list(idautils.Functions())
+        targets: list = list(compat.functions())
     else:
         targets = normalize_list_input(addrs)
     total = len(targets)
@@ -512,7 +512,7 @@ def func_tokens(
     for t in targets[offset:offset + count]:
         try:
             ea = t if isinstance(t, int) else parse_address(t)
-            func = idaapi.get_func(ea)
+            func = compat.func_at(ea)
             if func is None:
                 continue
             tokens[hex(func.start_ea)] = _func_jtrans_tokens(func.start_ea)

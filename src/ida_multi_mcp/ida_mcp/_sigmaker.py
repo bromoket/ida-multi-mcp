@@ -72,6 +72,7 @@ import typing
 
 import idaapi
 import idc
+from . import compat
 
 __author__ = "mahmoudimus"
 __version__ = "1.8.0"
@@ -231,13 +232,10 @@ class InMemoryBuffer:
 
     def _load_segments(self):
         buf = self._buffer
-        seg = idaapi.get_first_seg()
-        while seg:
-            size = seg.end_ea - seg.start_ea
-            data = idaapi.get_bytes(seg.start_ea, size)
+        for seg in compat.segments():
+            data = idaapi.get_bytes(seg.start_ea, seg.size())
             if data:
                 buf.extend(data)
-            seg = idaapi.get_next_seg(seg.start_ea)
 
     def _load_input_file(self):
         if not self.file_path.exists():
@@ -844,7 +842,7 @@ class UniqueSignatureGenerator:
             raise Unexpected("Cannot create code signature for data")
 
         sig = Signature()
-        start_fn = idaapi.get_func(ea)
+        start_fn = compat.func_at(ea)
         bytes_since_last_check = 0
 
         # Seed-and-refine (issue #398): on the compiled SIMD path, scan the

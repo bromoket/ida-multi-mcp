@@ -206,10 +206,10 @@ def disasm(
 
     try:
         start = parse_address(addr)
-        func = idaapi.get_func(start)
+        func = compat.func_at(start)
 
         # Get segment info
-        seg = idaapi.getseg(start)
+        seg = compat.segment_at(start)
         if not seg:
             return {
                 "addr": addr,
@@ -218,7 +218,7 @@ def disasm(
                 "cursor": {"done": True},
             }
 
-        segment_name = idaapi.get_segm_name(seg) if seg else "UNKNOWN"
+        segment_name = seg.name if seg else "UNKNOWN"
 
         if func:
             # Function exists: disassemble function items starting from requested address
@@ -252,7 +252,7 @@ def disasm(
             return include_total
 
         if func:
-            for ea in idautils.FuncItems(func.start_ea):
+            for ea in compat.func_items(func.start_ea):
                 if ea == idaapi.BADADDR:
                     continue
                 if ea < start:
@@ -530,7 +530,7 @@ def callees(
     for fn_addr in addrs:
         try:
             func_start = parse_address(fn_addr)
-            func = idaapi.get_func(func_start)
+            func = compat.func_at(func_start)
             if not func:
                 results.append(
                     {"addr": fn_addr, "callees": None, "error": "No function found"}
@@ -562,7 +562,7 @@ def callees(
                     if target is not None and target not in callees_dict:
                         func_type = (
                             "internal"
-                            if idaapi.get_func(target) is not None
+                            if compat.func_at(target) is not None
                             else "external"
                         )
                         func_name = ida_name.get_name(target)
@@ -690,7 +690,7 @@ def basic_blocks(
     for fn_addr in addrs:
         try:
             ea = parse_address(fn_addr)
-            func = idaapi.get_func(ea)
+            func = compat.func_at(ea)
             if not func:
                 results.append(
                     {
@@ -702,7 +702,7 @@ def basic_blocks(
                 )
                 continue
 
-            flowchart = idaapi.FlowChart(func)
+            flowchart = idaapi.FlowChart(compat.func_t_at(func.start_ea))
             all_blocks = []
 
             for block in flowchart:
@@ -868,7 +868,7 @@ def find(
 
                 seen_insn = set()
                 for seg_ea in idautils.Segments():
-                    seg = idaapi.getseg(seg_ea)
+                    seg = compat.segment_at(seg_ea)
                     if not seg or not (seg.perm & idaapi.SEGPERM_EXEC):
                         continue
                     for normalized, size, pattern_bytes in candidates:
@@ -1011,14 +1011,14 @@ def _resolve_insn_scan_ranges(pattern: dict, allow_broad: bool) -> tuple[list[tu
 
     exec_segments = []
     for seg_ea in idautils.Segments():
-        seg = idaapi.getseg(seg_ea)
+        seg = compat.segment_at(seg_ea)
         if seg and (seg.perm & idaapi.SEGPERM_EXEC):
             exec_segments.append(seg)
 
     if func_addr is not None:
         try:
             ea = parse_address(func_addr)
-            func = idaapi.get_func(ea)
+            func = compat.func_at(ea)
             if not func:
                 return [], f"Function not found at {func_addr}"
             return [(func.start_ea, func.end_ea)], None
@@ -1027,7 +1027,7 @@ def _resolve_insn_scan_ranges(pattern: dict, allow_broad: bool) -> tuple[list[tu
 
     if segment_name is not None:
         for seg in exec_segments:
-            if idaapi.get_segm_name(seg) == segment_name:
+            if seg.name == segment_name:
                 return [(seg.start_ea, seg.end_ea)], None
         return [], f"Executable segment not found: {segment_name}"
 
@@ -1044,7 +1044,7 @@ def _resolve_insn_scan_ranges(pattern: dict, allow_broad: bool) -> tuple[list[tu
             return [], "No executable segments found"
 
         if end_ea is None:
-            seg = idaapi.getseg(start_ea)
+            seg = compat.segment_at(start_ea)
             if not seg or not (seg.perm & idaapi.SEGPERM_EXEC):
                 return [], "start address not in executable segment"
             end_ea = seg.end_ea
@@ -1158,7 +1158,7 @@ def _scan_insn_ranges(
 # ============================================================================
 
 
-def _c_declaration(func: idaapi.func_t) -> str | None:
+def _c_declaration(func: compat.FuncInfo) -> str | None:
     """Named C declaration for a function, e.g. 'int __fastcall fib(int n)'.
 
     Uses the applied type when there is one, otherwise IDA's guess, so an
@@ -1193,7 +1193,7 @@ def export_funcs(
     for addr in addrs:
         try:
             ea = parse_address(addr)
-            func = idaapi.get_func(ea)
+            func = compat.func_at(ea)
             if not func:
                 results.append({"addr": addr, "error": "Function not found"})
                 continue
@@ -1273,7 +1273,7 @@ def callgraph(
     for root in roots:
         try:
             ea = parse_address(root)
-            func = idaapi.get_func(ea)
+            func = compat.func_at(ea)
             if not func:
                 results.append(
                     {
@@ -1308,7 +1308,7 @@ def callgraph(
                     return
                 visited.add(addr)
 
-                f = idaapi.get_func(addr)
+                f = compat.func_at(addr)
                 if not f:
                     return
 
@@ -1321,7 +1321,7 @@ def callgraph(
 
                 # Get callees
                 edges_added = 0
-                for item_ea in idautils.FuncItems(f.start_ea):
+                for item_ea in compat.func_items(f.start_ea):
                     if truncated:
                         break
                     for xref in idautils.CodeRefsFrom(item_ea, 0):
@@ -1330,7 +1330,7 @@ def callgraph(
                         if edges_added >= max_edges_per_func:
                             per_func_capped = True
                             break
-                        callee_func = idaapi.get_func(xref)
+                        callee_func = compat.func_at(xref)
                         if callee_func:
                             if len(edges) >= max_edges:
                                 hit_limit("edges")
@@ -1574,8 +1574,8 @@ def classify_functions(
 
     if isinstance(addrs, str) and addrs.strip() == "*":
         func_eas = []
-        for ea in idautils.Functions():
-            func = idaapi.get_func(ea)
+        for ea in compat.functions():
+            func = compat.func_at(ea)
             if func and func.flags & idaapi.FUNC_LIB:
                 continue
             func_eas.append(ea)
@@ -1585,11 +1585,11 @@ def classify_functions(
 
     classified = []
     for ea in func_eas:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if not func:
             continue
         callee_count = 0
-        for item_ea in idautils.FuncItems(ea):
+        for item_ea in compat.func_items(ea):
             for xref in idautils.XrefsFrom(item_ea, 0):
                 if xref.type in (idaapi.fl_CF, idaapi.fl_CN):
                     callee_count += 1
@@ -1628,18 +1628,18 @@ def func_profile(
         count = 1000
 
     if isinstance(addrs, str) and addrs.strip() == "*":
-        func_eas = list(idautils.Functions())
+        func_eas = list(compat.functions())
     else:
         addrs_list = normalize_list_input(addrs)
         func_eas = [parse_address(a) for a in addrs_list]
 
     profiles = []
     for ea in func_eas:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if not func:
             continue
 
-        fc = idaapi.FlowChart(func)
+        fc = idaapi.FlowChart(compat.func_t_at(func.start_ea))
         bb_count = 0
         edge_count = 0
         for block in fc:
@@ -1656,7 +1656,7 @@ def func_profile(
             if x.type in (idaapi.fl_CF, idaapi.fl_CN):
                 caller_count += 1
         callee_count = 0
-        for item_ea in idautils.FuncItems(ea):
+        for item_ea in compat.func_items(ea):
             for xref in idautils.XrefsFrom(item_ea, 0):
                 if xref.type in (idaapi.fl_CF, idaapi.fl_CN):
                     callee_count += 1

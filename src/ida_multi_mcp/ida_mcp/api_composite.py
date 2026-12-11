@@ -18,6 +18,7 @@ import idaapi
 import idautils
 import idc
 
+from . import compat
 from .rpc import tool, unsafe
 from .sync import IDAError, idaread, idasync, tool_timeout
 from .utils import (
@@ -156,11 +157,11 @@ def _resolve_addr(addr: str) -> int:
 
 
 def _basic_block_info(ea: int) -> BasicBlockSummary:
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if func is None:
         return {"count": 0, "cyclomatic_complexity": 0}
 
-    fc = idaapi.FlowChart(func)
+    fc = idaapi.FlowChart(compat.func_t_at(func.start_ea))
     nodes = 0
     edges = 0
     for block in fc:
@@ -227,7 +228,7 @@ def _analyze_function_internal(
     result: AnalyzeFunctionResult = {"addr": hex(ea), "error": None}
 
     try:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if func is None:
             result["error"] = f"No function at {hex(ea)}"
             return result
@@ -319,7 +320,7 @@ def analyze_component(
     # --- Per-function compact summary ---
     functions: list[ComponentFunctionSummary] = []
     for ea in ea_set:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if func is None:
             functions.append({"addr": hex(ea), "error": "No function"})
             continue
@@ -360,7 +361,7 @@ def analyze_component(
     func_globals: dict[int, set[int]] = {}
     for ea in ea_set:
         accessed: set[int] = set()
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if func is None:
             func_globals[ea] = accessed
             continue
@@ -368,7 +369,7 @@ def analyze_component(
             for xref in idautils.XrefsFrom(head, 0):
                 if xref.iscode:
                     continue
-                ref_func = idaapi.get_func(xref.to)
+                ref_func = compat.func_at(xref.to)
                 if ref_func is None and idaapi.is_loaded(xref.to):
                     accessed.add(xref.to)
         func_globals[ea] = accessed
@@ -405,7 +406,7 @@ def analyze_component(
                 continue
             if xref.type not in (idaapi.fl_CF, idaapi.fl_CN):
                 continue
-            caller_func = idaapi.get_func(xref.frm)
+            caller_func = compat.func_at(xref.frm)
             if caller_func is None or caller_func.start_ea not in ea_set:
                 has_external = True
                 break
@@ -484,7 +485,7 @@ def diff_before_after(
     except IDAError as exc:
         return {"error": str(exc)}
 
-    func = idaapi.get_func(ea)
+    func = compat.func_at(ea)
     if func is None:
         return {"error": f"No function at {hex(ea)}"}
 
@@ -585,7 +586,7 @@ def trace_data_flow(
         if depth > depth_reached:
             depth_reached = depth
 
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         func_name = idaapi.get_func_name(ea) if func else None
         insn_text = idc.GetDisasm(ea) if idaapi.is_loaded(ea) else None
 

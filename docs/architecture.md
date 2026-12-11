@@ -82,7 +82,7 @@ When you open a different binary in an IDA instance:
 | Dynamic tool discovery | Future-proof, automatic updates, no hardcoded tool list |
 | Dual binary-change detection | Robust fallback if IDA hooks fail |
 | Subprocess-per-binary (idalib) | True parallelism, crash isolation, no in-process DB switching |
-| compat.py shims | Single source for IDA 8.5–9.3 API differences |
+| compat.py shims | Single source for IDA 8.3–9.5 API differences, chosen by feature detection (hasattr), not version checks, so one build runs everywhere. 9.5's address-based function/segment/frame API is used when present, the pointer-based one otherwise; `IDA_MCP_COMPAT_LEGACY=1` forces the old side for testing on a 9.5 install. A static test bans the deprecated names outside compat |
 | Worker pool for stdio dispatch | Instances are separate processes; serializing at the router wasted that. Only stdout writes are locked (`IDA_MCP_STDIO_WORKERS`) |
 | Deadline fires IDA's `set_cancelled()` | A Python-level timeout cannot preempt a C SDK call; IDA's own cancel flag can (`IDA_MCP_CANCEL_GRACE_SEC`) |
 | Batch mode scoped to the tool's main-thread run | A dialog raised by a tool blocks every later call; batch answers it by default. Set and restored on the main thread, so it cannot leak or answer a user's dialog (`IDA_MCP_SUPPRESS_DIALOGS`, [sync.py](../src/ida_multi_mcp/ida_mcp/sync.py)) |

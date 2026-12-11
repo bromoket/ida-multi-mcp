@@ -2,7 +2,6 @@ from typing import TypedDict
 
 import idaapi
 import idautils
-import idc
 import ida_bytes
 import ida_dirtree
 import ida_frame
@@ -98,7 +97,7 @@ def set_comments(items: list[CommentOp] | CommentOp):
                 continue
 
             if ea == cfunc.entry_ea:
-                idc.set_func_cmt(ea, comment, True)
+                compat.set_func_cmt(ea, comment, True)
                 cfunc.refresh_func_ctext()
                 results.append({"addr": addr_str, "ok": True})
                 continue
@@ -262,7 +261,7 @@ def rename(batch: RenameBatch) -> dict:
                 had_user_name = _has_user_name(ea)
                 success = idaapi.set_name(ea, item["name"], idaapi.SN_CHECK)
                 if success:
-                    func = idaapi.get_func(ea)
+                    func = compat.func_at(ea)
                     if func:
                         refresh_decompiler_ctext(func.start_ea)
                     if not had_user_name and func:
@@ -315,7 +314,7 @@ def rename(batch: RenameBatch) -> dict:
         results = []
         for item in items:
             try:
-                func = idaapi.get_func(parse_address(item["func_addr"]))
+                func = compat.func_at(parse_address(item["func_addr"]))
                 if not func:
                     results.append(
                         {
@@ -349,7 +348,7 @@ def rename(batch: RenameBatch) -> dict:
         results = []
         for item in items:
             try:
-                func = idaapi.get_func(parse_address(item["func_addr"]))
+                func = compat.func_at(parse_address(item["func_addr"]))
                 if not func:
                     results.append(
                         {
@@ -363,7 +362,7 @@ def rename(batch: RenameBatch) -> dict:
                     continue
 
                 frame_tif = ida_typeinf.tinfo_t()
-                if not ida_frame.get_func_frame(frame_tif, func):
+                if not compat.get_func_frame(frame_tif, func.start_ea):
                     results.append(
                         {
                             "func_addr": item["func_addr"],
@@ -404,7 +403,7 @@ def rename(batch: RenameBatch) -> dict:
                 udm = ida_typeinf.udm_t()
                 frame_tif.get_udm_by_tid(udm, tid)
                 offset = udm.offset // 8
-                if ida_frame.is_funcarg_off(func, offset):
+                if compat.is_funcarg_off(func.start_ea, offset):
                     results.append(
                         {
                             "func_addr": item["func_addr"],
@@ -416,8 +415,8 @@ def rename(batch: RenameBatch) -> dict:
                     )
                     continue
 
-                sval = ida_frame.soff_to_fpoff(func, offset)
-                success = ida_frame.define_stkvar(func, item["new"], sval, udm.type)
+                sval = compat.soff_to_fpoff(func.start_ea, offset)
+                success = compat.define_stkvar(func.start_ea, item["new"], sval, udm.type)
                 results.append(
                     {
                         "func_addr": item["func_addr"],
@@ -497,7 +496,7 @@ def append_comments(
                 results.append({"addr": addr_str, "error": f"Unsupported scope: {scope}"})
                 continue
 
-            fn = idaapi.get_func(ea)
+            fn = compat.func_at(ea)
             use_func_comment = scope == "func" or (
                 scope == "auto" and fn is not None and fn.start_ea == ea
             )
@@ -507,12 +506,12 @@ def append_comments(
                     results.append({"addr": addr_str, "error": f"No function found at {hex(ea)}"})
                     continue
                 target_ea = fn.start_ea
-                current = idc.get_func_cmt(target_ea, False) or ""
+                current = compat.get_func_cmt(target_ea, False) or ""
                 new_comment, skipped = _append_comment_text(current, comment, dedupe=dedupe)
                 if skipped:
                     results.append({"addr": addr_str, "scope": "func", "skipped": True})
                     continue
-                if not idc.set_func_cmt(target_ea, new_comment, False):
+                if not compat.set_func_cmt(target_ea, new_comment, False):
                     results.append({
                         "addr": addr_str,
                         "error": f"Failed to set function comment at {hex(target_ea)}",
@@ -589,7 +588,7 @@ def define_func(items: list[DefineOp] | DefineOp) -> list[DefineResult]:
                 })
                 continue
 
-            existing = idaapi.get_func(start_ea)
+            existing = compat.func_at(start_ea)
             if existing and existing.start_ea == start_ea:
                 results.append({
                     "addr": addr_str,
@@ -609,12 +608,12 @@ def define_func(items: list[DefineOp] | DefineOp) -> list[DefineResult]:
                 continue
 
             if ida_funcs.add_func(start_ea, end_ea):
-                func = idaapi.get_func(start_ea)
+                func = compat.func_at(start_ea)
                 had_success = True
                 results.append({
                     "addr": addr_str,
-                    "start": hex(func.start_ea),
-                    "end": hex(func.end_ea),
+                    "start": hex(func.start_ea if func else start_ea),
+                    "end": hex(func.end_ea if func else end_ea),
                 })
             else:
                 results.append({

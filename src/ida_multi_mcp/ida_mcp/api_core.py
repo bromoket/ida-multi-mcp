@@ -51,7 +51,7 @@ def _get_funcs_cache() -> list["Function"]:
     """Get cached function list, building cache on first access."""
     global _funcs_cache
     if _funcs_cache is None:
-        _funcs_cache = [get_function(addr) for addr in idautils.Functions()]
+        _funcs_cache = [get_function(addr) for addr in compat.functions()]
     return _funcs_cache
 
 
@@ -94,7 +94,7 @@ def _get_globals_cache() -> list["Global"]:
     if _globals_cache is None:
         _globals_cache = []
         for addr, name in idautils.Names():
-            if not idaapi.get_func(addr) and name is not None:
+            if not compat.func_at(addr) and name is not None:
                 _globals_cache.append(Global(addr=hex(addr), name=name))
     return _globals_cache
 
@@ -208,7 +208,7 @@ def lookup_funcs(
     # Treat empty/"*" as "all functions" - but add limit
     if not queries or (len(queries) == 1 and queries[0] in ("*", "")):
         all_funcs = []
-        for addr in idautils.Functions():
+        for addr in compat.functions():
             all_funcs.append(get_function(addr))
             if len(all_funcs) >= 1000:
                 break

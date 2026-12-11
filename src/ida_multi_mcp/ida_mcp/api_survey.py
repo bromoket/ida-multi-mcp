@@ -14,7 +14,6 @@ from itertools import islice
 from typing import Annotated, TypedDict
 
 import ida_nalt
-import ida_segment
 import idaapi
 import idautils
 import idc
@@ -163,7 +162,7 @@ def _build_metadata() -> SurveyMetadata:
 def _build_segments() -> list[SurveySegmentInfo]:
     segments: list[SurveySegmentInfo] = []
     for seg_ea in idautils.Segments():
-        seg = idaapi.getseg(seg_ea)
+        seg = compat.segment_at(seg_ea)
         if not seg:
             continue
         perms = []
@@ -174,7 +173,7 @@ def _build_segments() -> list[SurveySegmentInfo]:
         if seg.perm & idaapi.SEGPERM_EXEC:
             perms.append("x")
         segments.append({
-            "name": ida_segment.get_segm_name(seg),
+            "name": seg.name,
             "start": hex(seg.start_ea),
             "end": hex(seg.end_ea),
             "size": hex(seg.size()),
@@ -204,7 +203,7 @@ def _build_statistics(
 
     for ea in func_eas:
         name = idc.get_name(ea, 0) or ""
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         flags = func.flags if func else 0
 
         if name.startswith("sub_"):
@@ -262,7 +261,7 @@ def _build_interesting_functions(func_eas: list[int]) -> list[SurveyInterestingF
     candidates: list[tuple[int, int, str, int]] = []
 
     for ea in func_eas:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         if not func:
             continue
         flags = func.flags
@@ -277,9 +276,9 @@ def _build_interesting_functions(func_eas: list[int]) -> list[SurveyInterestingF
 
     result: list[SurveyInterestingFunction] = []
     for xref_count, ea, name, size in top:
-        func = idaapi.get_func(ea)
+        func = compat.func_at(ea)
         callee_count = 0
-        for item_ea in idautils.FuncItems(ea):
+        for item_ea in compat.func_items(ea):
             for xref in idautils.XrefsFrom(item_ea, 0):
                 if xref.type in (idaapi.fl_CF, idaapi.fl_CN):
                     callee_count += 1
@@ -342,7 +341,7 @@ def _build_call_graph_summary(func_eas: list[int]) -> SurveyCallGraphSummary:
                 has_callers = True
                 break
 
-        for item_ea in idautils.FuncItems(ea):
+        for item_ea in compat.func_items(ea):
             for xref in idautils.XrefsFrom(item_ea, 0):
                 if xref.type in (idaapi.fl_CF, idaapi.fl_CN):
                     total_edges += 1
@@ -377,7 +376,7 @@ def survey_binary(
     for binaries with >10k functions."""
     minimal = detail_level == "minimal"
 
-    all_func_eas = list(idautils.Functions())
+    all_func_eas = list(compat.functions())
     truncated = len(all_func_eas) > _MAX_FUNC_ITER
     func_eas = all_func_eas[:_MAX_FUNC_ITER] if truncated else all_func_eas
 

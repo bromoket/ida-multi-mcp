@@ -6,9 +6,7 @@ Use tools for actions that modify state or perform expensive computations.
 
 from typing import Annotated
 
-import ida_funcs
 import ida_nalt
-import ida_segment
 import ida_typeinf
 import idaapi
 import idautils
@@ -85,7 +83,7 @@ def idb_segments_resource() -> list[Segment]:
    """Get all memory segments with permissions"""
    segments = []
    for seg_ea in idautils.Segments():
-      seg = idaapi.getseg(seg_ea)
+      seg = compat.segment_at(seg_ea)
       if seg:
          perms = []
          if seg.perm & idaapi.SEGPERM_READ:
@@ -97,7 +95,7 @@ def idb_segments_resource() -> list[Segment]:
 
          segments.append(
             Segment(
-               name=ida_segment.get_segm_name(seg),
+               name=seg.name,
                start=hex(seg.start_ea),
                end=hex(seg.end_ea),
                size=hex(seg.size()),
@@ -133,14 +131,11 @@ def cursor_resource() -> dict:
    import ida_kernwin
 
    ea = ida_kernwin.get_screen_ea()
-   func = idaapi.get_func(ea)
+   func = compat.func_at(ea)
 
    result = {"addr": hex(ea)}
    if func:
-      try:
-         func_name = func.get_name()
-      except AttributeError:
-         func_name = ida_funcs.get_func_name(func.start_ea)
+      func_name = func.get_name()
 
       result["function"] = {
          "addr": hex(func.start_ea),

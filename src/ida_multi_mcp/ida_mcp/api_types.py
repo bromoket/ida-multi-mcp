@@ -5,7 +5,6 @@ import ida_typeinf
 import ida_hexrays
 import ida_nalt
 import ida_bytes
-import ida_frame
 import ida_ida
 import idaapi
 import idc
@@ -288,7 +287,7 @@ def set_type(edits: list[TypeEdit] | TypeEdit) -> list[dict]:
                     # Check if address points to a function
                     try:
                         addr = parse_address(edit["addr"])
-                        func = idaapi.get_func(addr)
+                        func = compat.func_at(addr)
                         if func and "name" in edit and "ty" in edit:
                             kind = "stack"
                         else:
@@ -299,7 +298,7 @@ def set_type(edits: list[TypeEdit] | TypeEdit) -> list[dict]:
                     kind = "global"
 
             if kind == "function":
-                func = idaapi.get_func(parse_address(edit["addr"]))
+                func = compat.func_at(parse_address(edit["addr"]))
                 if not func:
                     results.append({"edit": edit, "error": "Function not found"})
                     continue
@@ -336,7 +335,7 @@ def set_type(edits: list[TypeEdit] | TypeEdit) -> list[dict]:
                 )
 
             elif kind == "local":
-                func = idaapi.get_func(parse_address(edit["addr"]))
+                func = compat.func_at(parse_address(edit["addr"]))
                 if not func:
                     results.append({"edit": edit, "error": "Function not found"})
                     continue
@@ -353,13 +352,13 @@ def set_type(edits: list[TypeEdit] | TypeEdit) -> list[dict]:
                 )
 
             elif kind == "stack":
-                func = idaapi.get_func(parse_address(edit["addr"]))
+                func = compat.func_at(parse_address(edit["addr"]))
                 if not func:
                     results.append({"edit": edit, "error": "No function found"})
                     continue
 
                 frame_tif = ida_typeinf.tinfo_t()
-                if not ida_frame.get_func_frame(frame_tif, func):
+                if not compat.get_func_frame(frame_tif, func.start_ea):
                     results.append({"edit": edit, "error": "No frame"})
                     continue
 
@@ -374,7 +373,7 @@ def set_type(edits: list[TypeEdit] | TypeEdit) -> list[dict]:
                 offset = udm.offset // 8
 
                 tif = get_type_by_name(edit["ty"])
-                success = ida_frame.set_frame_member_type(func, offset, tif)
+                success = compat.set_frame_member_type(func.start_ea, offset, tif)
                 results.append(
                     {
                         "edit": edit,

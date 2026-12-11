@@ -164,7 +164,7 @@ class TestGetFunction:
         fn.start_ea = 0x401000
         fn.end_ea = 0x401080
         fn.get_name.return_value = "sub_401000"
-        utils.idaapi.get_func.return_value = fn
+        utils.compat.func_at.return_value = fn
 
         result = get_function(0x401034)  # address inside the function body
 
@@ -172,11 +172,11 @@ class TestGetFunction:
         assert result["size"] == "0x80"
 
     def test_missing_function_returns_none_when_not_raising(self):
-        utils.idaapi.get_func.return_value = None
+        utils.compat.func_at.return_value = None
         assert get_function(0xDEAD, raise_error=False) is None
 
     def test_missing_function_raises_by_default(self):
-        utils.idaapi.get_func.return_value = None
+        utils.compat.func_at.return_value = None
         with pytest.raises(IDAError, match="No function found"):
             get_function(0xDEAD)
 

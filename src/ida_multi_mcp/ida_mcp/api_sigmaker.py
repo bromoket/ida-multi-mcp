@@ -9,9 +9,9 @@ This module integrates sigmaker.py functionality to provide:
 
 from typing import Annotated, NotRequired, TypedDict
 
-import ida_funcs
 import idaapi
 
+from . import compat
 from . import _sigmaker as _sm
 from .rpc import tool
 from .sync import IDAError, idaread, tool_timeout
@@ -209,7 +209,7 @@ def make_signature_for_function(
         ea = None
         try:
             ea = _resolve_addr(addr_str)
-            func = ida_funcs.get_func(ea)
+            func = compat.func_at(ea)
             if not func:
                 results.append({
                     "query": addr_str,

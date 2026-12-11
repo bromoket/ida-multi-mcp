@@ -38,8 +38,17 @@ Root cause, confirmed empirically on IDA 9.3 — `ida_bytes.bin_search` drift:
    SWIG layer on 9.3, killing the string/immediate paths.
 
 Searches now route through a small `compat` shim (`ida_bytes.find_bytes` on 9.0+, legacy
-`bin_search` with tuple-unwrapping on 8.x). *(The popular "`parse_binpat_str` changed its
-return" theory was tested and disproven — it returns `''`/falsy on success.)*
+`bin_search` with tuple-unwrapping on 8.x).
+
+### Fixed — IDA 9.5 deprecations, without dropping older IDA
+
+IDA 9.5 deprecated `get_func`, `getseg`, `get_segm_name`, the `ida_frame` helpers that take
+a `func_t`, and `decompile_func`; `idautils.Functions`/`FuncItems` and `idc.set_func_cmt`
+use them internally. Each printed a `DeprecationWarning` in the Output window. All of those
+calls now go through `compat`, which uses the 9.5 address-based API when the running IDA has
+it and the old one otherwise: one build, no version checks, no SDK needed. The two paths were
+run side by side on the same database (`IDA_MCP_COMPAT_LEGACY=1` forces the old one): 71 tool
+calls plus the in-IDA tests give byte-identical results.
 
 ### Fixed — `py_eval` output isolation
 
@@ -47,13 +56,11 @@ return" theory was tested and disproven — it returns `''`/falsy on success.)*
 output — the server's own `[MCP] >> ...` request log — landed in the tool's `stdout` field
 and disappeared from IDA's Output window. Output is now captured per thread.
 
-
 ### Fixed — stable callee order
 
 `callees` lists (`analyze_function`, `analyze_component`, ...) were deduplicated through a
 `set`, so their order changed from one run to the next. They now keep call-site order. *(The popular "`parse_binpat_str` changed its
 return" theory was tested and disproven — it returns `''`/falsy on success.)*
-
 
 ### Added — signature generation (sigmaker)
 Four tools, forward-ported and adapted to the multi-instance layer:
