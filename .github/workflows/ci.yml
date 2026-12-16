@@ -3,8 +3,10 @@ name: CI
 # CI: pushes to main, pull requests and manual runs are linted and tested.
 # CD: a push to main that passes CI is released automatically (see `release`).
 #
-# All jobs use GitHub-hosted runners. External fork workflow approval remains
-# a repository setting; releases still run only for pushes to the fork's main.
+# Lint, tests and build run on the Xeon (see .github/RUNNERS.md): Linux on the gha-public runner, Windows and
+# macOS (Intel) in a fresh VM per job. Pull requests from forks run on GitHub's runners instead. The release job
+# stays on GitHub's runners (it writes releases). Every Xeon job waits for the host's one-job-at-a-time slot, so
+# jobs allow 120 minutes and steps keep tight limits.
 
 on:
   pull_request:
@@ -24,7 +26,8 @@ concurrency:
 jobs:
   lint:
     name: lint (undefined names)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","xeon","public"]') || 'ubuntu-latest' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
@@ -45,12 +48,12 @@ jobs:
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","{0}","x64","xeon","public"]', matrix.os)) || (matrix.os == 'linux' && 'ubuntu-latest' || 'windows-latest') }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [linux, windows]
         python: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v7
@@ -63,18 +66,18 @@ jobs:
 
       - name: Install package with dev extras
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+        timeout-minutes: 10
 
       - name: Run pytest
         run: pytest
+        timeout-minutes: 20
 
-  # GitHub's arm64 macOS pool (macos-latest) is capacity-constrained: jobs
-  # failed with "not acquired by Runner of type hosted even after multiple
-  # attempts". The Intel image has its own pool. One job keeps macOS covered;
-  # it is reported but does not gate releases.
+  # macOS on Intel: the Xeon's macOS Tahoe 26 VM (GitHub's macos-26-intel for fork pull requests). One job
+  # keeps macOS covered; it is reported but does not gate releases.
   test-macos:
-    name: test (macos-26-intel, py3.13)
-    runs-on: macos-26-intel
-    timeout-minutes: 20
+    name: test (macos, py3.13)
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macos","x64","xeon","public"]') || 'macos-26-intel' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
 
@@ -85,9 +88,11 @@ jobs:
 
       - name: Install package with dev extras
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+        timeout-minutes: 10
 
       - name: Run pytest
         run: pytest
+        timeout-minutes: 20
 
   # Builds the wheel (py3-none-any: one file for Windows, Linux and macOS) and
   # the sdist. Version scheme:
@@ -97,7 +102,8 @@ jobs:
   #     number), which sorts after X.Y.Z, published as the rolling `nightly`
   build:
     name: build wheel + sdist
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","xeon","public"]') || 'ubuntu-latest' }}
+    timeout-minutes: 120
     outputs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
